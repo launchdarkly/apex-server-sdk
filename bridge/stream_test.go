@@ -1007,10 +1007,10 @@ func TestStreamSlowsDownOnAnUnrecoverableStatus(t *testing.T) {
 	}
 }
 
-// TestStreamRecoverableStatusRestoresTheNormalDelay is the other side of the extended
-// schedule. A service that answered 404 and now answers 503 is answering differently,
-// so the next reconnect is on the normal schedule rather than minutes away.
-func TestStreamRecoverableStatusRestoresTheNormalDelay(t *testing.T) {
+// TestStreamRecoverableStatusKeepsTheExtendedDelay covers how long the extended schedule
+// lasts. A 503 after a 404 does not show that the path is fixed, so the retry after the
+// 503 is still on the extended schedule. Only a connection that stays up resets it.
+func TestStreamRecoverableStatusKeepsTheExtendedDelay(t *testing.T) {
 	const extended = time.Second
 
 	captureLog(t)
@@ -1034,12 +1034,79 @@ func TestStreamRecoverableStatusRestoresTheNormalDelay(t *testing.T) {
 	if waited := ld.arrivalOf(2).Sub(ld.arrivalOf(1)); waited < extended/2 {
 		t.Errorf("the retry after the 404 came %s later, want at least %s", waited, extended/2)
 	}
-	if waited := ld.arrivalOf(3).Sub(ld.arrivalOf(2)); waited >= extended/2 {
-		t.Errorf("the retry after the 503 came %s later; the extended delay was still in force", waited)
+	if waited := ld.arrivalOf(3).Sub(ld.arrivalOf(2)); waited < extended/2 {
+		t.Errorf("the retry after the 503 came %s later, want at least %s; the normal delay was put back", waited, extended/2)
 	}
 
 	if err := stop(); err != nil {
 		t.Fatalf("featureLoop returned unexpected error: %v", err)
+	}
+}
+
+// TestStreamResetEndsTheExtendedDelay covers the way off the extended schedule. A
+// connection that stays up past the reset interval, counted from its first event, puts
+// the normal schedule back when it drops. Later events do not restart the interval. A
+// connection that drops sooner keeps the extended schedule.
+func TestStreamResetEndsTheExtendedDelay(t *testing.T) {
+	const (
+		extended = time.Second
+		reset    = 200 * time.Millisecond
+	)
+
+	tests := []struct {
+		name         string
+		upBeforeDrop time.Duration
+		eventAtDrop  bool
+		wantExtended bool
+	}{
+		{name: "a drop after the reset interval uses the normal delay", upBeforeDrop: 2 * reset, wantExtended: false},
+		{name: "an event just before the drop does not restart the interval", upBeforeDrop: 2 * reset, eventAtDrop: true, wantExtended: false},
+		{name: "a drop before the reset interval keeps the extended delay", upBeforeDrop: 0, wantExtended: true},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			captureLog(t)
+			ld := newStreamServer(t, func(connection int) int {
+				if connection == 1 {
+					return http.StatusNotFound
+				}
+				return http.StatusOK
+			})
+			sf := newStoreServer(t, nil)
+			bridge := newStreamingBridge(t, ld, sf)
+			bridge.streamExtendedRetryDelay = extended
+			bridge.streamRetryResetInterval = reset
+
+			stop, _ := startFeatureLoop(t, bridge)
+
+			// The 404 on the first connection puts the stream on the extended schedule.
+			ld.awaitConnection()
+			ld.send(PUT_EVENT, `{"path":"/","data":`+streamFlagData+`}`)
+			sf.awaitPush()
+
+			time.Sleep(test.upBeforeDrop)
+			if test.eventAtDrop {
+				ld.send(PATCH_EVENT, `{"path":"/flags/sentinel","data":{"key":"sentinel","version":1}}`)
+				sf.awaitPush()
+			}
+			dropped := time.Now()
+			ld.drop()
+			ld.awaitConnection()
+
+			waited := ld.arrivalOf(3).Sub(dropped)
+			if test.wantExtended && waited < extended/2 {
+				t.Errorf("the reconnect came %s after the drop, want at least %s", waited, extended/2)
+			}
+			if !test.wantExtended && waited >= extended/2 {
+				t.Errorf("the reconnect came %s after the drop; the extended delay was still in force", waited)
+			}
+
+			if err := stop(); err != nil {
+				t.Fatalf("featureLoop returned unexpected error: %v", err)
+			}
+		})
 	}
 }
 
@@ -1298,6 +1365,8 @@ func TestNewBridgeResolvesStreamReconnectDelay(t *testing.T) {
 		{name: "a positive value is honored", value: "250ms", set: true, want: 250 * time.Millisecond},
 		{name: "zero falls back to the default", value: "0s", set: true, want: DEFAULT_STREAM_INITIAL_RECONNECT_DELAY},
 		{name: "negative falls back to the default", value: "-1s", set: true, want: DEFAULT_STREAM_INITIAL_RECONNECT_DELAY},
+		{name: "the maximum is honored", value: "30s", set: true, want: STREAM_MAX_RETRY_DELAY},
+		{name: "above the maximum is capped", value: "10m", set: true, want: STREAM_MAX_RETRY_DELAY},
 		{name: "unparseable falls back to the default", value: "1", set: true, want: DEFAULT_STREAM_INITIAL_RECONNECT_DELAY},
 	}
 

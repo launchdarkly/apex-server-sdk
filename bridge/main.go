@@ -159,7 +159,10 @@ type Bridge struct {
 	// STREAM_READ_TIMEOUT outside of tests.
 	streamInitialReconnectDelay time.Duration
 	streamExtendedRetryDelay    time.Duration
-	streamReadTimeout           time.Duration
+	// streamRetryResetInterval is how long the stream must be healthy before its
+	// backoff starts over. It always holds STREAM_RETRY_RESET_INTERVAL outside of tests.
+	streamRetryResetInterval time.Duration
+	streamReadTimeout        time.Duration
 	// streamClient is the HTTP client the stream uses. It is separate from restClient
 	// because restClient's Timeout would end a stream after HTTP_TIMEOUT; refer to
 	// newStreamClient.
@@ -533,6 +536,13 @@ func newBridge() (*Bridge, error) {
 				bridge.streamInitialReconnectDelay, DEFAULT_STREAM_INITIAL_RECONNECT_DELAY)
 			bridge.streamInitialReconnectDelay = DEFAULT_STREAM_INITIAL_RECONNECT_DELAY
 		}
+		// The library caps every delay at STREAM_MAX_RETRY_DELAY, so a larger first delay
+		// has no effect. The cap also keeps the first delay below the slower schedule's.
+		if bridge.streamInitialReconnectDelay > STREAM_MAX_RETRY_DELAY {
+			log.Printf("%s duration (%s) is above %s, using %s", "STREAM_INITIAL_RECONNECT_DELAY",
+				bridge.streamInitialReconnectDelay, STREAM_MAX_RETRY_DELAY, STREAM_MAX_RETRY_DELAY)
+			bridge.streamInitialReconnectDelay = STREAM_MAX_RETRY_DELAY
+		}
 
 		// Zero is allowed, and means every change is pushed as soon as the one before it
 		// has finished. It is warned about the way a short event interval is, since
@@ -550,6 +560,7 @@ func newBridge() (*Bridge, error) {
 		}
 
 		bridge.streamExtendedRetryDelay = STREAM_EXTENDED_RETRY_DELAY
+		bridge.streamRetryResetInterval = STREAM_RETRY_RESET_INTERVAL
 		bridge.streamReadTimeout = STREAM_READ_TIMEOUT
 		bridge.dataPushRetryDelay = DATA_PUSH_RETRY_DELAY
 		bridge.initDataStream(httpTimeoutDuration)

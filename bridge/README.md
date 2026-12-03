@@ -80,6 +80,7 @@ export STREAM_INITIAL_RECONNECT_DELAY='How long to wait before the first reconne
 # such as: '2s'
 # only used when FLAG_STREAMING is 'true'
 # if not set, unparseable, zero, or negative, defaults to: '1s'
+# values above '30s' are capped at '30s'
 # each consecutive failure doubles the delay, up to 30s, with random jitter
 export EVENT_POLL_INTERVAL='How often to drain events from Salesforce'
 # such as: '10s'
@@ -327,10 +328,11 @@ the interval allows.
 
 The daemon reconnects on its own. The first attempt waits `STREAM_INITIAL_RECONNECT_DELAY`,
 one second by default, and each consecutive failure doubles the wait up to 30 seconds, with
-random jitter so a fleet of bridges does not reconnect in step. After a minute without a
-failure the delay goes back to the start. A connection that goes silent for five minutes is
-treated as dead and reconnected the same way -- LaunchDarkly sends a heartbeat every three
-minutes or so, so a healthy connection is never silent that long.
+random jitter so a fleet of bridges does not reconnect in step. A connection that has
+received flag data for a minute or more starts the delay over when it drops. A connection
+that goes silent for five minutes is treated as dead and reconnected the same way --
+LaunchDarkly sends a heartbeat every three minutes or so, so a healthy connection is never
+silent that long.
 
 A bridge started during a LaunchDarkly outage keeps retrying until the outage ends, rather
 than exiting. The org keeps serving whatever flag data it holds throughout.
@@ -338,8 +340,9 @@ than exiting. The org keeps serving whatever flag data it holds throughout.
 No response from the stream stops the daemon, since stopping flag delivery would stop
 event delivery with it, and a daemon that has stopped needs someone to notice. Two kinds
 of response do move the reconnects onto a slower schedule, because asking again every few
-seconds cannot change the answer: five minutes before the next attempt, doubling to an
-hour between attempts, until the service answers differently.
+seconds cannot change the answer: up to five minutes before the next attempt, doubling to
+an hour between attempts. The slower schedule stays in force through other failures. It
+ends when a connection that has received flag data for a minute or more drops.
 
 - A `401` or `403` from the stream, which means `LD_SDK_KEY` is wrong or has been revoked.
   The log says so and names the variable.

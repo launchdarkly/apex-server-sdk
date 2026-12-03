@@ -73,6 +73,7 @@ func newTestBridge(t *testing.T, baseURI, eventsURI string) *Bridge {
 	bridge.initDataStream(0)
 	bridge.streamInitialReconnectDelay = time.Millisecond
 	bridge.streamExtendedRetryDelay = time.Millisecond
+	bridge.streamRetryResetInterval = STREAM_RETRY_RESET_INTERVAL
 	bridge.streamReadTimeout = STREAM_READ_TIMEOUT
 	bridge.dataPushRetryDelay = time.Millisecond
 	bridge.dataPushMinInterval = 0

@@ -369,30 +369,32 @@ func (bridge *Bridge) streamLoop() error {
 	// isHTTPErrorRecoverable, so the stream slows down on exactly the statuses the event
 	// push gives up on: a rejected SDK key or a path the service does not serve answers
 	// the same on every attempt, while a 5xx, a rate limit, or a dropped connection may
-	// not. A recoverable failure after an unrecoverable one is new information -- the
-	// service is answering differently -- and puts the normal schedule back.
+	// not. A recoverable failure keeps the schedule that is in force. One 503 between two
+	// 401s does not show that the key works. Only the library's reset puts the normal
+	// schedule back. It occurs at a failure on a connection that received its first event
+	// streamRetryResetInterval or more before the failure.
 	errorHandler := func(err error) es.StreamErrorHandlerResult {
 		var refused es.SubscriptionError
 		if errors.As(err, &refused) {
 			if !isHTTPErrorRecoverable(refused.Code) {
 				if refused.Code == 401 || refused.Code == 403 {
 					log.Printf("the LaunchDarkly stream refused the SDK key with HTTP %d; check LD_SDK_KEY. "+
-						"Retrying no sooner than %s from now, and at most every %s after that",
-						refused.Code, bridge.streamExtendedRetryDelay, STREAM_EXTENDED_MAX_RETRY_DELAY)
+						"Retrying on a slower schedule, at most %s between attempts",
+						refused.Code, STREAM_EXTENDED_MAX_RETRY_DELAY)
 				} else {
 					log.Printf("the LaunchDarkly stream answered HTTP %d, which a retry is unlikely to fix; "+
-						"check LD_STREAM_URI: %s. Retrying no sooner than %s from now, and at most every %s after that",
-						refused.Code, streamURI, bridge.streamExtendedRetryDelay, STREAM_EXTENDED_MAX_RETRY_DELAY)
+						"check LD_STREAM_URI: %s. Retrying on a slower schedule, at most %s between attempts",
+						refused.Code, streamURI, STREAM_EXTENDED_MAX_RETRY_DELAY)
 				}
 				return es.StreamErrorHandlerResult{ActivateProfile: extended}
 			}
 
 			log.Printf("the LaunchDarkly stream answered HTTP %d, will retry", refused.Code)
-			return es.StreamErrorHandlerResult{ActivateProfile: es.DefaultProfile}
+			return es.StreamErrorHandlerResult{}
 		}
 
 		log.Print("the LaunchDarkly stream connection failed: ", err, ", will retry")
-		return es.StreamErrorHandlerResult{ActivateProfile: es.DefaultProfile}
+		return es.StreamErrorHandlerResult{}
 	}
 
 	log.Print("connecting to the LaunchDarkly stream at: " + streamURI)
@@ -403,7 +405,7 @@ func (bridge *Bridge) streamLoop() error {
 		es.StreamOptionInitialRetry(bridge.streamInitialReconnectDelay),
 		es.StreamOptionUseBackoff(STREAM_MAX_RETRY_DELAY),
 		es.StreamOptionUseJitter(STREAM_JITTER_RATIO),
-		es.StreamOptionRetryResetInterval(STREAM_RETRY_RESET_INTERVAL),
+		es.StreamOptionRetryResetInterval(bridge.streamRetryResetInterval),
 		es.StreamOptionRegisterRetryProfile(extended),
 		es.StreamOptionErrorHandler(errorHandler),
 		// A negative timeout retries the first connection for as long as it takes. A
