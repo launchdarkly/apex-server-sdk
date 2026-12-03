@@ -20,7 +20,7 @@ import (
 // stop the daemon.
 //
 // Pushes are asserted by content rather than by count wherever a count could be lowered
-// by coalescing. flagPushLoop folds every change that lands during one push into the
+// by coalescing. dataPushLoop folds every change that lands during one push into the
 // next, so two events can legitimately cost one push, and a test that counted them would
 // flake. The last push's payload is deterministic either way, because events are applied
 // in order and pushes are serialized.
@@ -1572,7 +1572,7 @@ func TestStreamClientBoundsOnlyTheConnection(t *testing.T) {
 	})
 }
 
-// TestCanonicalJSONComparesContent pins what the dedupe in flagPushLoop depends on. Two
+// TestCanonicalJSONComparesContent pins what the dedupe in dataPushLoop depends on. Two
 // stores holding the same items must compare equal however the items' keys were ordered
 // on the wire and however they were spaced, and the snapshot itself must still carry each
 // item as it arrived. A real difference in content must still show.
