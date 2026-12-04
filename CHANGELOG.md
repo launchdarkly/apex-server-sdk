@@ -2,6 +2,13 @@
 
 All notable changes to the LaunchDarkly Apex server-side SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [1.7.0](https://github.com/launchdarkly/apex-server-sdk/compare/1.6.0...1.7.0) (2026-12-04)
+
+
+### Features
+
+* Add opt-in streaming of flag data to the bridge ([#78](https://github.com/launchdarkly/apex-server-sdk/issues/78)) ([52a9dc7](https://github.com/launchdarkly/apex-server-sdk/commit/52a9dc7c48838636efdea930426f435a689a853d))
+
 ## [1.6.0](https://github.com/launchdarkly/apex-server-sdk/compare/1.5.1...1.6.0) (2026-09-09)
 
 
